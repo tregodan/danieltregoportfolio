@@ -768,7 +768,7 @@
       "id": "DISC_10",
       "title": "Aiden 2",
       "pack": "",
-      "orientation": "landscape",
+      "orientation": "portrait",
       "location": "",
       "date": "2026",
       "description": "",
@@ -810,7 +810,19 @@
           "date": "2026"
         },
         {
+          "src": "https://lightroom.adobe.com/v2c/spaces/5e6dc4de9e84455f8e6102bf26bfeb8c/assets/60c49fe4206e4fd7a6d90c642b051d35/revisions/dbedbfc94bba414796d10525a2e28a17/renditions/a8621e88bf09cf4cdab3582d5e68ba7d",
+          "w": 5152,
+          "h": 7728,
+          "date": "2026"
+        },
+        {
           "src": "https://lightroom.adobe.com/v2c/spaces/5e6dc4de9e84455f8e6102bf26bfeb8c/assets/ee0f360d681f4ba1b0ad4a6ee734526e/revisions/22b952375dd645fcb02083ac1d77c393/renditions/59a204e57d18886a8f94827eba387800",
+          "w": 5152,
+          "h": 7728,
+          "date": "2026"
+        },
+        {
+          "src": "https://lightroom.adobe.com/v2c/spaces/5e6dc4de9e84455f8e6102bf26bfeb8c/assets/f8b5bd1ad6fb486c8f8b076be5c5af30/revisions/11b64d90bee645f39b4a777f4356c5ff/renditions/88a8268dcfa4e094f79265da45f34d3a",
           "w": 5152,
           "h": 7728,
           "date": "2026"
@@ -841,18 +853,6 @@
         },
         {
           "src": "https://lightroom.adobe.com/v2c/spaces/5e6dc4de9e84455f8e6102bf26bfeb8c/assets/492a08b54f334326b1880afb849f1c79/revisions/dbea1146aab94e0a93ab0d81121835dc/renditions/4efeaa75971c7d4608bda474fd3685df",
-          "w": 7728,
-          "h": 5152,
-          "date": "2026"
-        },
-        {
-          "src": "https://lightroom.adobe.com/v2c/spaces/5e6dc4de9e84455f8e6102bf26bfeb8c/assets/703008828fe84d86a3ad76857cc632ff/revisions/05e605c2927642e68892314ba23763b4/renditions/cc0fada32767609c9feb86b954377380",
-          "w": 7728,
-          "h": 5152,
-          "date": "2026"
-        },
-        {
-          "src": "https://lightroom.adobe.com/v2c/spaces/5e6dc4de9e84455f8e6102bf26bfeb8c/assets/1faed39725884349870d21fac0558708/revisions/c2860753a2454290bffdca979ce5f802/renditions/091a6f4a51521dcb6aac9d759f168772",
           "w": 7728,
           "h": 5152,
           "date": "2026"

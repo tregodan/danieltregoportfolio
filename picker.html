@@ -145,6 +145,7 @@
 
     <div class="bar">
       <button type="button" id="addBtn">+ Add disc</button>
+      <button type="button" id="refresh">Refresh photos</button>
       <button type="button" id="first">First 14</button>
       <button type="button" id="liked">Select liked</button>
       <button type="button" id="clear">Clear</button>
@@ -213,12 +214,13 @@
   <script>
     const MAX = 14, OWNER = 'tregodan', REPO = 'danieltrego', FILE = 'content/portfolio.json';
     const SHEETS_API = 'https://api.github.com/repos/tregodan/danieltrego/contents/content/album-sheets.json?ref=main'; // private
+    const REFRESH_WAIT = 8000;
     const $ = (s) => document.querySelector(s);
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const parsePicks = (t) => String(t || '').toLowerCase().match(/[0-9a-f]{6,32}/g) || [];
     const norm = (u) => String(u || '').trim();
     let token = ''; try { token = localStorage.getItem('dt-picker-token') || ''; } catch {}
-    let cms = null, sheets = [], library = null, siteAlbums = [], current = null, picked = [], pollTimer = null;
+    let cms = null, lastRefresh = '', sheets = [], library = null, siteAlbums = [], current = null, picked = [], pollTimer = null;
 
     // ---------- GitHub ----------
     const gh = (url, opts = {}) => fetch(url, { ...opts, cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, ...(opts.headers || {}) } });
@@ -245,7 +247,9 @@
       try {
         if (!token) return [];
         const r = await gh(SHEETS_API, { headers: { Accept: 'application/vnd.github.raw+json' } });
-        return r.ok ? (await r.json()).albums || [] : [];
+        if (!r.ok) return [];
+        const j = await r.json(); lastRefresh = j.refresh || '';
+        return j.albums || [];
       } catch { return []; }
     }
 
@@ -399,7 +403,8 @@
         grid.appendChild(b);
       });
       const liked = e.sheet.photos.filter((p) => p.likes).length;
-      $('#meta').textContent = `${e.sheet.photos.length} photos · ${liked} liked`;
+      const total = e.sheet.total || 0, n = e.sheet.photos.length;
+      $('#meta').textContent = `${total > n ? `First ${n} of ${total}` : n} photos · ${liked} liked`;
       $('#liked').disabled = !liked;
       sync();
     }
@@ -446,6 +451,42 @@
         else poll(url, n + 1);
       }, 15000);
     }
+    // Refresh: re-reads every album. Saving content/refresh.json starts the import; the new contact sheets
+    // carry the same time stamp when it is done. Unsaved picks are kept.
+    let refreshing = false;
+    async function refreshPhotos() {
+      if (refreshing) return;
+      refreshing = true; $('#refresh').disabled = true; $('#refresh').textContent = 'Refreshing…';
+      const at = new Date().toISOString(), before = current?.sheet?.photos.length || 0;
+      try {
+        setStatus('Reading your albums again. This usually takes 1 to 2 minutes, and you can keep picking.', true);
+        const path = `https://api.github.com/repos/${OWNER}/${REPO}/contents/content/refresh.json`;
+        const old = await gh(`${path}?ref=main`);
+        if (!old.ok && old.status !== 404) throw new Error(`GitHub error ${old.status}`);
+        const sha = old.ok ? (await old.json()).sha : undefined;
+        const r = await gh(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'Picker: refresh photos', branch: 'main', sha, content: b64encode(`${JSON.stringify({ at })}\n`) }) });
+        if (!r.ok) throw new Error(`Refresh failed (${r.status}). Try again.`);
+        for (let n = 0; n < 40; n++) {
+          await new Promise((ok) => setTimeout(ok, REFRESH_WAIT));
+          if (!token) return;
+          const fresh = await loadSheets();
+          if (lastRefresh < at || !fresh.length) continue;
+          sheets = fresh;
+          const e = current && entries().find((x) => x.i === current.i && x.url === current.url);
+          if (e?.sheet && current.sheet) { // same disc still open: swap in the new photos, keep the picks
+            const ids = new Set(e.sheet.photos.map((p) => p.id)), gone = picked.filter((id) => !ids.has(id)).length;
+            current = e; picked = picked.filter((id) => ids.has(id)); // savedOrder stays: captions are stored by saved position
+            renderGrid(); renderOrg();
+            const now = e.sheet.photos.length;
+            setStatus(`Photos refreshed: ${now} in this album${now === before ? '' : ` (was ${before})`}.${gone ? ` ${gone} picked photo${gone > 1 ? 's are' : ' is'} no longer in it.` : ''}`, true);
+          } else { renderList(current?.i ?? -1); setStatus('Photos refreshed.'); }
+          return;
+        }
+        throw new Error('The refresh is taking longer than usual. Reload the picker in a few minutes.');
+      } catch (err) { setStatus(err.message, true); }
+      finally { refreshing = false; $('#refresh').disabled = false; $('#refresh').textContent = 'Refresh photos'; }
+    }
+    $('#refresh').addEventListener('click', refreshPhotos);
     let deleteArmed = false;
     function resetDelete() { deleteArmed = false; $('#deleteBtn').classList.remove('armed'); $('#deleteBtn').textContent = 'Delete disc'; }
 
