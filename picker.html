@@ -24,6 +24,7 @@
     input { min-width:0; }
     input::placeholder { color:var(--muted); opacity:1; }
     button:hover,select:hover { border-color:#555; }
+    button[aria-disabled="true"] { opacity:.6; cursor:not-allowed; }
     button:disabled { opacity:.45; cursor:not-allowed; }
     button.primary { background:var(--teal); border-color:var(--teal); color:#fff; }
     button.danger { color:#ff9b8f; }
@@ -79,6 +80,32 @@
     .tile.matted .n, .tile.matted .likes { top:8px; }
     .tile.matted .n { left:8px; } .tile.matted .likes { right:8px; }
     .tile.matted .order { right:10px; bottom:10px; }
+    /* each photo: click to pick, corner button to see it full screen */
+    .cell { position:relative; display:grid; min-width:0; }
+    .grow-btn { position:absolute; left:4px; bottom:4px; width:44px; min-width:44px; height:44px; padding:0; display:grid; place-items:center; background:none; border:0; }
+    .grow-btn span { display:grid; place-items:center; width:30px; height:30px; border-radius:6px; background:#111; border:1px solid #777; font-size:15px; line-height:1; }
+    .grow-btn:hover span { border-color:var(--paper); }
+    #full { position:fixed; inset:0; width:100vw; height:100dvh; max-width:none; max-height:none; margin:0; padding:10px 16px; border:0; border-radius:0; background:#0c0c0c; overflow:hidden; }
+    #full[open] { display:grid; gap:10px 12px; grid-template:"head head head" auto "prev stage next" minmax(0,1fr) ". pick ." auto "film film film" auto / auto minmax(0,1fr) auto; }
+    #full .head { grid-area:head; display:flex; align-items:center; gap:4px 20px; min-width:0; }
+    #full h2 { margin:0; font-size:13px; font-weight:400; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #full .head .count { font-size:12px; }
+    #fullClose { margin-left:auto; }
+    #fullStage { grid-area:stage; position:relative; min-width:0; min-height:0; touch-action:pan-y pinch-zoom; }
+    #fullStage img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+    #fullPrev,#fullNext { min-width:52px; align-self:center; font-size:16px; }
+    #fullPrev { grid-area:prev; } #fullNext { grid-area:next; }
+    #fullPick { grid-area:pick; justify-self:center; min-width:min(260px,100%); }
+    #fullPick.on { background:var(--red-fill); border-color:var(--red-fill); color:#fff; }
+    #film { grid-area:film; display:flex; gap:6px; overflow-x:auto; min-width:0; padding:5px 4px 8px; scrollbar-width:thin; }
+    #film button { position:relative; flex:none; width:64px; height:56px; padding:0; border:2px solid transparent; border-radius:6px; background:#1a1a1a; overflow:hidden; }
+    #film img { width:100%; height:100%; object-fit:contain; display:block; }
+    #film button[aria-current="true"] { border-color:var(--gold); }
+    #film .pos { position:absolute; right:2px; bottom:2px; min-width:18px; height:18px; padding:0 4px; border-radius:9px; background:var(--red-fill); color:#fff; font-size:10px; line-height:18px; }
+    #film .pos:empty { display:none; }
+    body.viewing { overflow:hidden; }
+    @media (max-width:700px) { #full[open] { grid-template:"head head head" auto "stage stage stage" minmax(0,1fr) "prev pick next" auto "film film film" auto / auto minmax(0,1fr) auto; } #full { padding:8px 10px; } #full .head { gap:4px 12px; } #fullPick { width:100%; min-width:0; } }
+    @media (max-height:500px) and (min-width:560px) { #full[open] { grid-template:"head prev pick next" auto "stage stage stage stage" minmax(0,1fr) / minmax(0,1fr) auto auto auto; gap:6px 8px; } #full { padding:6px 10px; } #fullPick { width:auto; min-width:0; } #film { display:none; } }
     .empty { color:var(--muted); padding:40px 0; }
     .loading { color:var(--muted); padding:40px 0; display:flex; gap:12px; align-items:center; }
     .spin { width:16px; height:16px; border:2px solid #444; border-top-color:var(--gold); border-radius:50%; animation:spin 1s linear infinite; }
@@ -194,6 +221,16 @@
       <p class="sr-only" id="announce" aria-live="assertive"></p>
     </div>
   </section>
+
+  <dialog id="full" aria-labelledby="fullTitle">
+    <div class="head"><h2 id="fullTitle"></h2><span class="count" id="fullCount"></span><button type="button" id="fullClose">Close</button></div>
+    <button type="button" id="fullPrev" aria-label="Previous photo">◀</button>
+    <div id="fullStage"><img id="fullImg" alt=""></div>
+    <button type="button" class="primary" id="fullPick"></button>
+    <button type="button" id="fullNext" aria-label="Next photo">▶</button>
+    <div id="film" role="group" aria-label="All photos in this album. Use the left and right arrow keys to move."></div>
+    <p class="sr-only" id="fullSay" aria-live="polite"></p>
+  </dialog>
 
   <dialog id="connDialog" aria-labelledby="connTitle">
     <form method="dialog" id="connForm">
@@ -400,7 +437,9 @@
         const img = `<img loading="lazy" alt="" src="${esc(src)}">`;
         b.innerHTML = `${matted ? `<span class="mat">${img}<span class="cap"></span></span>` : img}<span class="n">${i + 1}</span>${p.likes ? `<span class="likes">♥ ${p.likes}</span>` : ''}<span class="order"></span>`;
         b.addEventListener('click', () => toggle(p.id));
-        grid.appendChild(b);
+        const cell = document.createElement('div'); cell.className = 'cell'; cell.appendChild(b);
+        cell.insertAdjacentHTML('beforeend', `<button type="button" class="grow-btn" data-grow="${esc(p.id)}" aria-label="View photo ${i + 1} full screen"><span aria-hidden="true">⤢</span></button>`);
+        grid.appendChild(cell);
       });
       const liked = e.sheet.photos.filter((p) => p.likes).length;
       const total = e.sheet.total || 0, n = e.sheet.photos.length;
@@ -418,6 +457,7 @@
       $('#count').textContent = `${picked.length} / ${MAX} selected`;
       if (!picked.includes(selectedChip)) selectedChip = null;
       renderStrip();
+      if ($('#full').open) renderFull();
     }
     function renderStrip(focusId) {
       $('#strip').innerHTML = picked.map((id, k) => {
@@ -442,6 +482,80 @@
       else picked.push(id);
       sync();
     }
+    // ---------- full screen: one photo at a time ----------
+    let fullId = null, filmFor = null;
+    const fullList = () => current?.sheet?.photos || [];
+    function renderFull(say) {
+      const list = fullList();
+      if (!list.length) return $('#full').close();
+      const i = Math.max(0, list.findIndex((p) => p.id === fullId)), p = list[i], at = picked.indexOf(p.id);
+      fullId = p.id;
+      if (filmFor !== list) {
+        filmFor = list;
+        $('#film').innerHTML = list.map((x, n) => `<button type="button" data-n="${n}" tabindex="-1"><img loading="lazy" alt="" src="${esc(x.thumb)}"><span class="pos" aria-hidden="true"></span></button>`).join('');
+      }
+      [...$('#film').children].forEach((b, n) => {
+        const k = picked.indexOf(list[n].id), here = n === i;
+        b.tabIndex = here ? 0 : -1; if (here) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+        b.setAttribute('aria-label', `Photo ${n + 1}${k >= 0 ? `, picked as ${k + 1}` : ''}`); b.querySelector('.pos').textContent = k >= 0 ? k + 1 : '';
+      });
+      const film = $('#film'), cur = film.children[i];
+      film.scrollLeft = cur.offsetLeft - film.offsetLeft - (film.clientWidth - cur.offsetWidth) / 2;
+      const img = $('#fullImg'), big = p.big || p.thumb;
+      if (img.dataset.id !== p.id) { // small copy first, then the large one in the same place
+        img.dataset.id = p.id; img.src = p.thumb;
+        if (big !== p.thumb) { const load = new Image(); load.onload = () => { if (img.dataset.id === p.id) img.src = big; }; load.src = big; }
+        for (const n of [i + 1, i - 1]) if (list[n]?.big) new Image().src = list[n].big;
+      }
+      img.alt = captionFor(p.id) || `Photo ${i + 1}`;
+      $('#fullTitle').textContent = `${label(current)} · ${i + 1} of ${list.length}`;
+      $('#fullCount').textContent = `${picked.length} / ${MAX} picked`;
+      const full = at < 0 && picked.length >= MAX;
+      $('#fullPick').textContent = at >= 0 ? `Picked as ${at + 1}. Remove` : full ? `Disc is full (${MAX})` : 'Pick this photo';
+      $('#fullPick').classList.toggle('on', at >= 0);
+      $('#fullPick').setAttribute('aria-disabled', String(full));
+      $('#fullPrev').setAttribute('aria-disabled', String(i === 0)); $('#fullNext').setAttribute('aria-disabled', String(i === list.length - 1));
+      if (say) $('#fullSay').textContent = `Photo ${i + 1} of ${list.length}${at >= 0 ? `, picked as ${at + 1}` : ''}`;
+    }
+    function goFull(n) {
+      const list = fullList(); n = Math.max(0, Math.min(list.length - 1, n));
+      if (!list[n] || list[n].id === fullId) return;
+      const inFilm = $('#film').contains(document.activeElement);
+      fullId = list[n].id; renderFull(true);
+      if (inFilm) $('#film').children[n].focus({ preventScroll: true });
+    }
+    const stepFull = (d) => goFull(fullList().findIndex((p) => p.id === fullId) + d);
+    function pickFull() {
+      if (!picked.includes(fullId) && picked.length >= MAX) { $('#fullSay').textContent = `A disc holds ${MAX} photos. Remove one first.`; return; }
+      toggle(fullId);
+      const at = picked.indexOf(fullId); $('#fullSay').textContent = at >= 0 ? `Picked as ${at + 1} of ${MAX}.` : 'Removed.';
+    }
+    $('#grid').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-grow]'); if (!b) return;
+      fullId = b.dataset.grow; document.body.classList.add('viewing'); $('#full').showModal(); renderFull(); $('#fullPick').focus();
+    });
+    $('#fullPrev').addEventListener('click', () => stepFull(-1));
+    $('#fullNext').addEventListener('click', () => stepFull(1));
+    $('#fullPick').addEventListener('click', pickFull);
+    $('#fullClose').addEventListener('click', () => $('#full').close());
+    $('#film').addEventListener('click', (ev) => { const b = ev.target.closest('[data-n]'); if (b) goFull(Number(b.dataset.n)); });
+    $('#full').addEventListener('close', () => { document.body.classList.remove('viewing'); const b = $(`[data-grow="${CSS.escape(fullId || '')}"]`); if (b) { b.scrollIntoView({ block: 'center' }); b.focus({ preventScroll: true }); } });
+    $('#full').addEventListener('keydown', (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (ev.key === 'ArrowLeft') stepFull(-1); else if (ev.key === 'ArrowRight') stepFull(1);
+      else if (ev.key === 'Home') goFull(0); else if (ev.key === 'End') goFull(fullList().length - 1);
+      else if (ev.key === ' ' && !ev.target.closest('button')) pickFull(); // on a focused button, Space presses that button
+      else return;
+      ev.preventDefault();
+    });
+    let swipe = null;
+    $('#fullStage').addEventListener('touchstart', (ev) => { swipe = ev.touches.length === 1 ? { x: ev.touches[0].clientX, y: ev.touches[0].clientY } : null; }, { passive: true });
+    $('#fullStage').addEventListener('touchend', (ev) => {
+      if (!swipe || (window.visualViewport?.scale || 1) > 1.05) return;
+      const t = ev.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y; swipe = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) stepFull(dx < 0 ? 1 : -1);
+    });
+
     async function poll(url, n) {
       if (n > 40 || current?.url !== url) return;
       pollTimer = setTimeout(async () => {
