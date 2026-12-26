@@ -31,6 +31,8 @@
       "images": [
         {
           "src": "/media/public/screenshot-2026-10-30-133855.png",
+          "w": 1914,
+          "h": 1272,
           "caption": "El Cap",
           "location": "Yosemite, California",
           "iso": "125",
@@ -40,6 +42,8 @@
         },
         {
           "src": "/media/public/photo.jpg",
+          "w": 1922,
+          "h": 1272,
           "caption": "El Capitan across the valley through the smoke",
           "location": "California",
           "iso": "160",

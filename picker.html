@@ -42,6 +42,18 @@
     .field input,.field select { text-transform:none; letter-spacing:0; }
     .field.grow { flex:1 1 320px; }
     .field[hidden] { display:none; }
+    .panel > .seg { flex:0 1 auto; max-width:100%; }
+    .panel > .seg button { flex:1 1 auto; }
+    @media (max-width:360px) { .panel > .seg button { padding:8px 6px; } }
+    .full { width:100%; }
+    .albums { list-style:none; margin:0; padding:0; width:100%; max-height:min(46vh,420px); overflow-y:auto; border-top:1px solid var(--line); scrollbar-width:thin; scroll-padding:8px; }
+    .albums li { display:flex; align-items:center; gap:12px; padding:8px 8px 8px 4px; border-bottom:1px solid var(--line); }
+    .albums .name { flex:1; min-width:0; overflow-wrap:anywhere; }
+    .albums .name small { display:block; color:var(--muted); font-size:11px; }
+    .albums .on { color:var(--ok); }
+    .albums button { flex:none; min-width:72px; }
+    .panel .note { width:100%; margin:0; }
+    .panel [hidden] { display:none; }
     .err { color:#ff9b8f; font-size:12px; width:100%; min-height:0; }
     .err:empty { display:none; }
     .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
@@ -129,10 +141,10 @@
     <section class="lock" aria-labelledby="lockTitle"><h1 id="lockTitle">PRIVATE PHOTO PICKER</h1><p>The photo picker is for the site owner. Connect with your GitHub key to continue.</p><button type="button" class="primary" id="lockBtn">Connect GitHub</button><p class="err" id="lockMsg" role="alert" style="margin-top:14px"></p></section>
     <details class="org" id="org"><summary><span id="orgTitle">Discs</span><span class="count" id="orgNow"></span></summary><nav id="orgList" aria-labelledby="orgTitle"></nav></details>
     <h1 class="page-mark"><b>Photo picker</b> <span>CHOOSE THE FRAMES.</span></h1>
-    <p class="help" id="help">Add a Lightroom or iCloud shared album, click photos in the order you want them on the disc (up to 14), drag them into order in the tray, then save. The site updates about a minute later.</p>
+    <p class="help" id="help">Add a public Lightroom album, photos from your device, or a shared album link. Click photos in the order you want them on the disc (up to 14), drag them into order in the tray, then save. The site updates about a minute later.</p>
 
     <div class="bar">
-      <button type="button" id="addBtn">+ Add album</button>
+      <button type="button" id="addBtn">+ Add disc</button>
       <button type="button" id="first">First 14</button>
       <button type="button" id="liked">Select liked</button>
       <button type="button" id="clear">Clear</button>
@@ -141,13 +153,19 @@
     </div>
 
     <form class="panel" id="addPanel" hidden novalidate>
-      <label class="field grow">Lightroom or iCloud shared album link<input id="newUrl" type="url" placeholder="https://adobe.ly/… or https://www.icloud.com/sharedalbum/#…" required></label>
-      <label class="field">Disc name (optional)<input id="newTitle" placeholder="Album name"></label>
+      <span class="seg" role="group" aria-label="Where the photos come from"><button type="button" data-from="lightroom" aria-pressed="true">Lightroom</button><button type="button" data-from="photos" aria-pressed="false">From Photos</button><button type="button" data-from="link" aria-pressed="false">Paste a link</button></span>
+      <label class="field grow" data-for="link" hidden>Lightroom or iCloud shared album link<input id="newUrl" type="url" placeholder="https://adobe.ly/… or https://www.icloud.com/sharedalbum/#…"></label>
+      <label class="field grow" data-for="photos" hidden>Photos (up to 14)<input id="newFiles" type="file" accept="image/*" multiple></label>
+      <label class="field"><span id="newTitleLabel">Disc name (optional)</span><input id="newTitle" placeholder="Album name"></label>
       <label class="field">Pack<select id="newPack"></select></label>
       <label class="field" id="newPackNameWrap" hidden>New pack name<input id="newPackName" placeholder="Pack name"></label>
-      <button type="submit" class="primary">Add disc</button>
+      <button type="submit" class="primary" id="addSubmit" data-for="link photos" hidden>Add disc</button>
       <button type="button" id="addCancel">Cancel</button>
+      <p class="note" data-for="photos" hidden>On a Mac, choose Photos in the sidebar of the file window. Photos are resized to 2400 px and their location data is removed before upload.</p>
+      <label class="field full" data-for="lightroom">Search your public albums<input id="albumSearch" type="search" autocomplete="off" placeholder="Album or folder name"></label>
+      <p class="note" id="albumNote" data-for="lightroom" role="status"></p>
       <p class="err" id="addErr" role="alert"></p>
+      <ul class="albums" id="albumList" data-for="lightroom" aria-label="Public Lightroom albums, newest first"></ul>
     </form>
 
     <form class="panel" id="discPanel" hidden>
@@ -200,7 +218,7 @@
     const parsePicks = (t) => String(t || '').toLowerCase().match(/[0-9a-f]{6,32}/g) || [];
     const norm = (u) => String(u || '').trim();
     let token = ''; try { token = localStorage.getItem('dt-picker-token') || ''; } catch {}
-    let cms = null, sheets = [], current = null, picked = [], pollTimer = null;
+    let cms = null, sheets = [], library = null, siteAlbums = [], current = null, picked = [], pollTimer = null;
 
     // ---------- GitHub ----------
     const gh = (url, opts = {}) => fetch(url, { ...opts, cache: 'no-store', headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, ...(opts.headers || {}) } });
@@ -231,11 +249,51 @@
       } catch { return []; }
     }
 
+    async function readPrivate(file) { // null when the file isn't there yet
+      const r = await gh(`https://api.github.com/repos/${OWNER}/${REPO}/contents/${file}?ref=main`, { headers: { Accept: 'application/vnd.github.raw+json' } });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`GitHub error ${r.status}`);
+      return r;
+    }
+    // Uploaded photos and the disc that uses them go in as one commit, so the site publishes once.
+    async function commitWithPhotos(message, photos, change) {
+      const base = `https://api.github.com/repos/${OWNER}/${REPO}/git`;
+      const call = async (path, method, body) => {
+        const r = await gh(`${base}/${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+        if (!r.ok) throw Object.assign(new Error(`Upload failed (${r.status}).`), { status: r.status });
+        return r.json();
+      };
+      const tree = [];
+      for (const p of photos) {
+        setStatus(`Uploading photo ${tree.length + 1} of ${photos.length}…`, true);
+        tree.push({ path: p.file.slice(1), mode: '100644', type: 'blob', sha: (await call('blobs', 'POST', { content: p.base64, encoding: 'base64' })).sha });
+      }
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const head = (await call('ref/heads/main', 'GET')).object.sha;
+        const parent = await call(`commits/${head}`, 'GET');
+        const r = await gh(`https://api.github.com/repos/${OWNER}/${REPO}/contents/${FILE}?ref=${head}`);
+        if (!r.ok) throw new Error(`GitHub error ${r.status}`);
+        const data = JSON.parse(b64decode((await r.json()).content));
+        change(data);
+        const made = await call('trees', 'POST', { base_tree: parent.tree.sha, tree: [...tree, { path: FILE, mode: '100644', type: 'blob', content: `${JSON.stringify(data, null, 2)}\n` }] });
+        const next = await call('commits', 'POST', { message, tree: made.sha, parents: [head] });
+        try { await call('refs/heads/main', 'PATCH', { sha: next.sha, force: false }); cms = data; return; }
+        catch (err) { if (err.status !== 409 && err.status !== 422) throw err; } // something else landed first: replay on top of it
+      }
+      throw new Error('Someone else saved at the same moment. Try again.');
+    }
+
     // ---------- model ----------
     // Discs are identified by their place in content/portfolio.json, so one album can feed several discs.
     function entries() {
       if (!cms) return [];
-      return (cms.discs || []).map((d, i) => d && d.album ? { i, url: norm(d.album), title: d.title || '', pack: d.pack || '', photos: d.photos || '', frames: d.frames || [], uploads: (d.uploads || []).length, sheet: sheets.find((s) => norm(s.url) === norm(d.album)) || null } : null).filter(Boolean);
+      return (cms.discs || []).map((d, i) => d && !d.album && (d.uploads || []).some((u) => u?.file) ? uploadEntry(d, i) : d && d.album ? { i, url: norm(d.album), title: d.title || '', pack: d.pack || '', photos: d.photos || '', frames: d.frames || [], uploads: (d.uploads || []).length, sheet: sheets.find((s) => norm(s.url) === norm(d.album)) || null } : null).filter(Boolean);
+    }
+    // A disc made only of uploaded photos: its "album" is the uploads themselves, identified by file path.
+    const localThumbs = new Map(); // photos uploaded in this visit, shown before the site has published them
+    function uploadEntry(d, i) {
+      const files = d.uploads.map((u) => u?.file).filter(Boolean);
+      return { i, url: `upload:${i}`, files, title: d.title || 'Untitled', pack: d.pack || '', photos: '', frames: d.frames || [], uploads: 0, sheet: { name: d.title || '', photos: files.map((f) => ({ id: f, thumb: localThumbs.get(f) || f, likes: 0 })) } };
     }
     function packNames() { return [...new Set([...(cms?.packs || []).map((p) => p.name).filter(Boolean)])]; }
     function fillPackSelect(sel, value) {
@@ -247,12 +305,13 @@
     // The disc in freshly read data, checked against what the picker showed.
     function discIn(d, e) {
       const x = (d.discs || [])[e.i];
-      if (!x || norm(x.album) !== e.url) throw new Error('The disc list changed in Pages CMS. Reload the picker and try again.');
+      const same = x && (e.files ? !x.album && (x.uploads || []).map((u) => u?.file).filter(Boolean).join() === e.files.join() : norm(x.album) === e.url);
+      if (!same) throw new Error('The disc list changed in Pages CMS. Reload the picker and try again.');
       return x;
     }
     // Frame details (captions etc.) are stored by position after any uploaded photos; keep them with their photo when reordering.
-    function reorderFrames(x, before, after) {
-      const offset = (x.uploads || []).length, old = x.frames || [];
+    function reorderFrames(x, before, after, offset = (x.uploads || []).length) {
+      const old = x.frames || [];
       if (old.length <= offset) return;
       const filled = (f) => f && Object.values(f).some((v) => String(v ?? '').trim());
       const moved = after.map((id) => { const j = before.indexOf(id); return j >= 0 && filled(old[offset + j]) ? old[offset + j] : {}; });
@@ -286,7 +345,7 @@
     }
     function renderOrg(focus) {
       const list = entries();
-      const picks = (e) => (e.sheet ? `${parsePicks(e.photos).length || 'first ' + MAX}` : 'loading…');
+      const picks = (e) => (e.files ? `${Math.min(MAX, e.files.length)}` : e.sheet ? `${parsePicks(e.photos).length || 'first ' + MAX}` : 'loading…');
       const disc = (e, name) => `<li><button type="button" class="org-disc" data-i="${e.i}"${current && e.i === current.i ? ' aria-current="true"' : ''}><span>${esc(name)}</span><span class="k">${picks(e)}</span></button></li>`;
       $('#orgTitle').textContent = `Discs (${list.length})`;
       $('#orgNow').textContent = current ? label(current) : '';
@@ -301,7 +360,9 @@
       current = entry; clearTimeout(pollTimer); selectedChip = null;
       $('#discPanel').hidden = !(token && entry);
       if (token && entry) { $('#editTitle').value = entry.title; fillPackSelect($('#editPack'), entry.pack); $('#editPackNameWrap').hidden = true; $('#editErr').textContent = ''; resetDelete(); }
-      if (entry?.sheet) {
+      $('#dupBtn').hidden = $('#copy').hidden = !!entry?.files;
+      if (entry?.files) picked = entry.files.slice(0, MAX);
+      else if (entry?.sheet) {
         const ids = entry.sheet.photos.map((p) => p.id);
         const picks = parsePicks(entry.photos);
         // no picks: the site uses the first 14 photos in the album
@@ -320,10 +381,10 @@
     }
     function renderGrid() {
       const grid = $('#grid'), e = current;
-      document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.size === size)));
+      document.querySelectorAll('[data-size]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.size === size)));
       grid.className = `grid ${size === 'small' ? '' : size}`;
       ['#first', '#liked', '#clear', '#save', '#copy', '#dupBtn'].forEach((s) => ($(s).disabled = !e?.sheet));
-      if (!e) { grid.innerHTML = `<p class="empty">${token ? 'No discs yet — click + Add album to start.' : 'No albums yet.'}</p>`; $('#meta').textContent = ''; sync(); return; }
+      if (!e) { grid.innerHTML = `<p class="empty">${token ? 'No discs yet — click + Add disc to start.' : 'No albums yet.'}</p>`; $('#meta').textContent = ''; sync(); return; }
       if (!e.sheet) { grid.innerHTML = '<p class="loading"><span class="spin" aria-hidden="true"></span>Loading photos from the album — usually about a minute. You can leave this open.</p>'; $('#meta').textContent = ''; sync(); return; }
       grid.innerHTML = '';
       const matted = size !== 'small';
@@ -443,7 +504,7 @@
       else if (add) addFromAlbum(find(add, 'add'));
     });
     const wide = matchMedia('(min-width: 901px)'); $('#org').open = wide.matches;
-    document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => { size = b.dataset.size; try { localStorage.setItem('dt-picker-size', size); } catch {} renderGrid(); }));
+    document.querySelectorAll('[data-size]').forEach((b) => b.addEventListener('click', () => { size = b.dataset.size; try { localStorage.setItem('dt-picker-size', size); } catch {} renderGrid(); }));
     $('#first').addEventListener('click', () => { picked = current.sheet.photos.slice(0, MAX).map((p) => p.id); sync(); });
     $('#liked').addEventListener('click', () => { picked = current.sheet.photos.filter((p) => p.likes).slice(0, MAX).map((p) => p.id); sync(); });
     $('#clear').addEventListener('click', () => { picked = []; sync(); });
@@ -457,7 +518,7 @@
       const e = current, title = label(e), before = savedOrder.slice(), after = picked.slice();
       $('#save').disabled = true; setStatus('Saving…', true);
       try {
-        await commit(`Picker: choose ${after.length} photos for ${title}`, (d) => { const x = discIn(d, e); x.photos = after.join(', '); reorderFrames(x, before, after); });
+        await commit(`Picker: choose ${after.length} photos for ${title}`, (d) => { const x = discIn(d, e); if (e.files) { reorderFrames(x, before, after, 0); x.uploads = after.map((f) => x.uploads.find((u) => u?.file === f)); } else { x.photos = after.join(', '); reorderFrames(x, before, after); } });
         setStatus(`Saved ${after.length} photos to ${title}. The site updates in about a minute.`);
         renderList(e.i);
       } catch (err) { setStatus(err.message, true); }
@@ -468,23 +529,116 @@
     function ensurePack(d, name) { if (!name) return; d.packs = d.packs || []; if (!d.packs.some((p) => p.name === name)) d.packs.push({ name }); }
     $('#newPack').addEventListener('change', () => { $('#newPackNameWrap').hidden = $('#newPack').value !== '__new'; });
     $('#editPack').addEventListener('change', () => { $('#editPackNameWrap').hidden = $('#editPack').value !== '__new'; });
-    $('#addBtn').addEventListener('click', () => { fillPackSelect($('#newPack'), ''); $('#newPackNameWrap').hidden = true; $('#addErr').textContent = ''; $('#addPanel').hidden = false; $('#newUrl').focus(); });
-    $('#addCancel').addEventListener('click', () => { $('#addPanel').hidden = true; });
-    $('#newUrl').addEventListener('input', () => { $('#addErr').textContent = ''; });
-    $('#addPanel').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const url = norm($('#newUrl').value), title = $('#newTitle').value.trim(), pack = packFrom($('#newPack'), $('#newPackName'));
-      if (!/^https:\/\/(adobe\.ly|lightroom\.adobe\.com|(www\.)?icloud\.com\/sharedalbum)\//i.test(url)) return ($('#addErr').textContent = 'Paste a Lightroom share link (https://adobe.ly/…) or an iCloud shared album link (https://www.icloud.com/sharedalbum/#…).');
-      if ($('#newPack').value === '__new' && !pack) return ($('#addErr').textContent = 'Type a name for the new pack.');
-      const again = entries().some((x) => x.url === url);
+    // ---------- add a disc: Lightroom list, photos from this device, or a pasted link ----------
+    let from = 'lightroom';
+    function setFrom(next) {
+      from = next; $('#addErr').textContent = '';
+      document.querySelectorAll('[data-from]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.from === from)));
+      document.querySelectorAll('#addPanel [data-for]').forEach((x) => { x.hidden = !x.dataset.for.split(' ').includes(from); });
+      $('#newTitleLabel').textContent = from === 'photos' ? 'Disc name' : 'Disc name (optional)';
+      $('#newTitle').placeholder = from === 'photos' ? 'Name this disc' : 'Album name';
+      if (from === 'lightroom') loadLibrary();
+    }
+    async function loadLibrary() {
+      if (!library) $('#albumNote').textContent = 'Loading your albums…';
       try {
-        setStatus('Adding disc…', true);
-        let index = -1;
-        await commit(`Picker: add disc ${title || url}`, (d) => { ensurePack(d, pack); d.discs = d.discs || []; const disc = { album: url }; if (title) disc.title = title; if (pack) disc.pack = pack; const at = d.discs.map((x) => norm(x?.album)).lastIndexOf(url); /* keep discs from one album together */ if (at >= 0) { d.discs.splice(at + 1, 0, disc); index = at + 1; } else { d.discs.push(disc); index = d.discs.length - 1; } });
-        $('#addPanel').hidden = true; $('#newUrl').value = ''; $('#newTitle').value = '';
-        setStatus(again ? 'Added another disc from an album you already use.' : 'Disc added. Loading its photos — about a minute.');
-        renderList(index);
+        const [list, synced] = await Promise.all([readPrivate('content/lightroom-albums.json'), readPrivate('content/adobe-sync.json')]);
+        library = list ? await list.json() : { albums: [] };
+        siteAlbums = synced ? Object.values((await synced.json()).albums || {}) : [];
+      } catch (err) { $('#albumNote').textContent = `Could not load the album list. ${err.message}`; return; }
+      renderLibrary();
+    }
+    // The link this album already uses on the site, if any (it may be a short adobe.ly link to the same album).
+    function siteUrl(a) {
+      const urls = new Set([a.url, ...siteAlbums.filter((x) => x.albumId === a.albumId).map((x) => norm(x.url))]);
+      return entries().find((e) => urls.has(e.url))?.url || '';
+    }
+    function renderLibrary() {
+      if (!library) return;
+      const words = $('#albumSearch').value.toLowerCase().split(/\s+/).filter(Boolean);
+      const all = library.albums || [];
+      const shown = all.map((a, n) => ({ a, n })).filter(({ a }) => words.every((w) => `${a.name} ${a.parent || ''}`.toLowerCase().includes(w)));
+      $('#albumNote').textContent = all.length ? `${shown.length === all.length ? `${all.length} albums` : `${shown.length} of ${all.length} albums`}, newest first. List updated ${new Date(library.updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}.` : 'No album list yet. On your Mac, run: node scripts/list-lightroom-albums.mjs --save';
+      $('#albumList').innerHTML = shown.map(({ a, n }) => {
+        const on = siteUrl(a), where = a.parent ? ` in ${a.parent}` : '';
+        return `<li><span class="name">${esc(a.name)}<small>${a.parent ? `${esc(a.parent)} · ` : ''}${a.photos} photos${on ? ' · <span class="on">On the site</span>' : ''}</small></span><button type="button" data-album="${n}" aria-label="${on ? 'Add another disc from' : 'Add'} ${esc(a.name + where)}">${on ? 'Add another' : 'Add'}</button></li>`;
+      }).join('');
+    }
+    let adding = false;
+    async function addDisc(work) { // one add at a time, with errors shown in the panel
+      if (adding) return;
+      const pack = packFrom($('#newPack'), $('#newPackName'));
+      $('#addErr').textContent = '';
+      if ($('#newPack').value === '__new' && !pack) { $('#addErr').textContent = 'Type a name for the new pack.'; $('#newPackName').focus(); return; }
+      adding = true; $('#addSubmit').disabled = true;
+      try {
+        const { index, message } = await work($('#newTitle').value.trim(), pack);
+        $('#addPanel').hidden = true; $('#newUrl').value = ''; $('#newTitle').value = ''; $('#newFiles').value = ''; $('#albumSearch').value = '';
+        setStatus(message); renderList(index); $('#editTitle').focus();
       } catch (err) { $('#addErr').textContent = err.message; setStatus(''); }
+      finally { adding = false; $('#addSubmit').disabled = false; }
+    }
+    async function addAlbumDisc(url, title, pack) {
+      const again = entries().some((x) => x.url === url);
+      setStatus('Adding disc…', true);
+      let index = -1;
+      await commit(`Picker: add disc ${title || url}`, (d) => { ensurePack(d, pack); d.discs = d.discs || []; const disc = { album: url }; if (title) disc.title = title; if (pack) disc.pack = pack; const at = d.discs.map((x) => norm(x?.album)).lastIndexOf(url); /* keep discs from one album together */ if (at >= 0) { d.discs.splice(at + 1, 0, disc); index = at + 1; } else { d.discs.push(disc); index = d.discs.length - 1; } });
+      return { index, message: again ? 'Added another disc from an album you already use.' : 'Disc added. Loading its photos — about a minute.' };
+    }
+    async function preparePhoto(file) {
+      let bmp;
+      try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+      catch { throw new Error(`This browser can't open ${file.name}. Try Safari, or export it from Photos as JPEG.`); }
+      const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', .86));
+      if (!blob) throw new Error(`Could not prepare ${file.name}.`);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+      let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return { file: `/media/public/photo-${hash}.jpg`, base64: btoa(bin), blob };
+    }
+    async function addPhotosDisc(title, pack) {
+      const files = [...$('#newFiles').files];
+      if (!files.length) throw new Error('Choose at least one photo.');
+      if (files.length > MAX) throw new Error(`A disc holds ${MAX} photos. You chose ${files.length}.`);
+      if (!title) { $('#newTitle').focus(); throw new Error('Type a name for the disc.'); }
+      const photos = [];
+      for (const f of files) { setStatus(`Preparing photo ${photos.length + 1} of ${files.length}…`, true); const p = await preparePhoto(f); if (!photos.some((x) => x.file === p.file)) photos.push(p); }
+      let index = -1;
+      await commitWithPhotos(`Picker: add disc ${title} from Photos`, photos, (d) => { ensurePack(d, pack); d.discs = d.discs || []; const disc = { title }; if (pack) disc.pack = pack; disc.uploads = photos.map((p) => ({ file: p.file })); d.discs.push(disc); index = d.discs.length - 1; });
+      for (const p of photos) localThumbs.set(p.file, URL.createObjectURL(p.blob));
+      return { index, message: `Added ${title} with ${photos.length} photo${photos.length > 1 ? 's' : ''}. The site updates in about a minute.` };
+    }
+    // Uploads not published yet: read them from the private repo instead.
+    document.addEventListener('error', async (ev) => {
+      const img = ev.target, src = img.tagName === 'IMG' ? img.getAttribute('src') : '';
+      if (!token || !src.startsWith('/media/public/')) return;
+      try {
+        if (!localThumbs.has(src)) { const r = await readPrivate(src.slice(1)); if (!r) return; localThumbs.set(src, URL.createObjectURL(await r.blob())); }
+        img.src = localThumbs.get(src);
+      } catch {}
+    }, true);
+
+    $('#addBtn').addEventListener('click', () => { fillPackSelect($('#newPack'), ''); $('#newPackNameWrap').hidden = true; $('#addPanel').hidden = false; setFrom(from); $({ lightroom: '#albumSearch', photos: '#newFiles', link: '#newUrl' }[from]).focus(); });
+    $('#addCancel').addEventListener('click', () => { $('#addPanel').hidden = true; $('#addBtn').focus(); });
+    document.querySelectorAll('[data-from]').forEach((b) => b.addEventListener('click', () => setFrom(b.dataset.from)));
+    $('#newUrl').addEventListener('input', () => { $('#addErr').textContent = ''; });
+    $('#albumSearch').addEventListener('input', renderLibrary);
+    $('#albumList').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-album]'); if (!b) return;
+      const a = library.albums[Number(b.dataset.album)], on = siteUrl(a);
+      addDisc((title, pack) => addAlbumDisc(on || a.url, title || (on ? nextName(a.name.trim()) : a.name.trim()), pack));
+    });
+    $('#addPanel').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (from === 'photos') addDisc(addPhotosDisc);
+      else if (from === 'link') {
+        const url = norm($('#newUrl').value);
+        if (!/^https:\/\/(adobe\.ly|lightroom\.adobe\.com|(www\.)?icloud\.com\/sharedalbum)\//i.test(url)) return ($('#addErr').textContent = 'Paste a Lightroom share link (https://adobe.ly/…) or an iCloud shared album link (https://www.icloud.com/sharedalbum/#…).');
+        addDisc((title, pack) => addAlbumDisc(url, title, pack));
+      }
     });
     // A second (third…) disc from the same album: starts with no picks and a numbered name to rename.
     function nextName(base) {
@@ -531,7 +685,7 @@
     if (window.ResizeObserver) new ResizeObserver(traySize).observe(trayEl); traySize();
 
     $('#connBtn').addEventListener('click', () => {
-      if (token) { token = ''; try { localStorage.removeItem('dt-picker-token'); } catch {} cms = null; sheets = []; renderConn(); renderList(-1); setStatus('Disconnected. The key was removed from this browser.'); return; }
+      if (token) { token = ''; try { localStorage.removeItem('dt-picker-token'); } catch {} cms = null; sheets = []; library = null; $('#albumList').innerHTML = ''; $('#addPanel').hidden = true; renderConn(); renderList(-1); setStatus('Disconnected. The key was removed from this browser.'); return; }
       $('#tokenErr').textContent = ''; $('#tokenInput').value = ''; $('#connDialog').showModal();
     });
     $('#lockBtn').addEventListener('click', () => { $('#tokenErr').textContent = ''; $('#tokenInput').value = ''; $('#connDialog').showModal(); });
