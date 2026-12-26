@@ -17,6 +17,12 @@
       "title": "Travel",
       "category": "PHOTO",
       "description": ""
+    },
+    {
+      "id": "portraits",
+      "title": "Portraits",
+      "category": "PHOTO",
+      "description": ""
     }
   ],
   "discs": [
@@ -671,7 +677,7 @@
     {
       "id": "DISC_09",
       "title": "Angeliki",
-      "pack": "",
+      "pack": "portraits",
       "orientation": "portrait",
       "location": "",
       "date": "2025",
@@ -766,8 +772,8 @@
     },
     {
       "id": "DISC_10",
-      "title": "Aiden 2",
-      "pack": "",
+      "title": "Aiden",
+      "pack": "portraits",
       "orientation": "portrait",
       "location": "",
       "date": "2026",
@@ -858,7 +864,7 @@
           "date": "2026"
         }
       ],
-      "slug": "aiden-2"
+      "slug": "aiden"
     }
   ]
 }
