@@ -43,6 +43,8 @@
     .field input,.field select { text-transform:none; letter-spacing:0; }
     .field.grow { flex:1 1 320px; }
     .field[hidden] { display:none; }
+    .check { display:inline-flex; align-items:center; gap:10px; min-height:44px; font-size:12px; cursor:pointer; }
+    .check input { width:20px; height:20px; min-height:0; margin:0; accent-color:var(--gold); }
     .panel > .seg { flex:0 1 auto; max-width:100%; }
     .panel > .seg button { flex:1 1 auto; }
     @media (max-width:360px) { .panel > .seg button { padding:8px 6px; } }
@@ -200,6 +202,7 @@
       <label class="field grow">Disc name<input id="editTitle"></label>
       <label class="field">Pack<select id="editPack"></select></label>
       <label class="field" id="editPackNameWrap" hidden>New pack name<input id="editPackName" placeholder="Pack name"></label>
+      <label class="check" id="editLinkWrap"><input type="checkbox" id="editLink"> Show the full album link</label>
       <button type="submit">Save details</button>
       <button type="button" id="dupBtn">+ Another disc from this album</button>
       <button type="button" class="danger" id="deleteBtn">Delete disc</button>
@@ -328,7 +331,7 @@
     // Discs are identified by their place in content/portfolio.json, so one album can feed several discs.
     function entries() {
       if (!cms) return [];
-      return (cms.discs || []).map((d, i) => d && !d.album && (d.uploads || []).some((u) => u?.file) ? uploadEntry(d, i) : d && d.album ? { i, url: norm(d.album), title: d.title || '', pack: d.pack || '', photos: d.photos || '', frames: d.frames || [], uploads: (d.uploads || []).length, sheet: sheets.find((s) => norm(s.url) === norm(d.album)) || null } : null).filter(Boolean);
+      return (cms.discs || []).map((d, i) => d && !d.album && (d.uploads || []).some((u) => u?.file) ? uploadEntry(d, i) : d && d.album ? { i, url: norm(d.album), title: d.title || '', pack: d.pack || '', hideLink: !!d.hideAlbumLink, photos: d.photos || '', frames: d.frames || [], uploads: (d.uploads || []).length, sheet: sheets.find((s) => norm(s.url) === norm(d.album)) || null } : null).filter(Boolean);
     }
     // A disc made only of uploaded photos: its "album" is the uploads themselves, identified by file path.
     const localThumbs = new Map(); // photos uploaded in this visit, shown before the site has published them
@@ -400,7 +403,7 @@
     function choose(entry) {
       current = entry; clearTimeout(pollTimer); selectedChip = null;
       $('#discPanel').hidden = !(token && entry);
-      if (token && entry) { $('#editTitle').value = entry.title; fillPackSelect($('#editPack'), entry.pack); $('#editPackNameWrap').hidden = true; $('#editErr').textContent = ''; resetDelete(); }
+      if (token && entry) { $('#editTitle').value = entry.title; $('#editLink').checked = !entry.hideLink; $('#editLinkWrap').hidden = !!entry.files || /icloud\.com/i.test(entry.url); fillPackSelect($('#editPack'), entry.pack); $('#editPackNameWrap').hidden = true; $('#editErr').textContent = ''; resetDelete(); }
       $('#dupBtn').hidden = $('#copy').hidden = !!entry?.files;
       if (entry?.files) picked = entry.files.slice(0, MAX);
       else if (entry?.sheet) {
@@ -737,7 +740,7 @@
       const again = entries().some((x) => x.url === url);
       setStatus('Adding disc…', true);
       let index = -1;
-      await commit(`Picker: add disc ${title || url}`, (d) => { ensurePack(d, pack); d.discs = d.discs || []; const disc = { album: url }; if (title) disc.title = title; if (pack) disc.pack = pack; const at = d.discs.map((x) => norm(x?.album)).lastIndexOf(url); /* keep discs from one album together */ if (at >= 0) { d.discs.splice(at + 1, 0, disc); index = at + 1; } else { d.discs.push(disc); index = d.discs.length - 1; } });
+      await commit(`Picker: add disc ${title || url}`, (d) => { ensurePack(d, pack); d.discs = d.discs || []; const disc = { album: url }; if (title) disc.title = title; if (pack) disc.pack = pack; if (d.discs.some((x) => x?.hideAlbumLink && norm(x.album) === url)) disc.hideAlbumLink = true; const at = d.discs.map((x) => norm(x?.album)).lastIndexOf(url); /* keep discs from one album together */ if (at >= 0) { d.discs.splice(at + 1, 0, disc); index = at + 1; } else { d.discs.push(disc); index = d.discs.length - 1; } });
       return { index, message: again ? 'Added another disc from an album you already use.' : 'Disc added. Loading its photos — about a minute.' };
     }
     async function preparePhoto(file) {
@@ -808,18 +811,18 @@
       try {
         setStatus('Adding disc…', true);
         let index = -1;
-        await commit(`Picker: add disc ${title} from the same album`, (d) => { const x = discIn(d, e); const disc = { title, album: x.album }; if (x.pack) disc.pack = x.pack; d.discs.splice(e.i + 1, 0, disc); index = e.i + 1; });
+        await commit(`Picker: add disc ${title} from the same album`, (d) => { const x = discIn(d, e); const disc = { title, album: x.album }; if (x.pack) disc.pack = x.pack; if (x.hideAlbumLink) disc.hideAlbumLink = true; d.discs.splice(e.i + 1, 0, disc); index = e.i + 1; });
         setStatus(`Added ${title}. Pick its photos, then Save to disc.`);
         renderList(index); picked = []; sync(); $('#editTitle').focus();
       } catch (err) { setStatus(err.message, true); }
     }
     $('#discPanel').addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      const e = current, title = $('#editTitle').value.trim(), pack = packFrom($('#editPack'), $('#editPackName'));
+      const e = current, hasLink = !$('#editLinkWrap').hidden, showLink = $('#editLink').checked, title = $('#editTitle').value.trim(), pack = packFrom($('#editPack'), $('#editPackName'));
       if ($('#editPack').value === '__new' && !pack) return ($('#editErr').textContent = 'Type a name for the new pack.');
       try {
         setStatus('Saving…', true);
-        await commit(`Picker: update ${title || e.url}`, (d) => { ensurePack(d, pack); const x = discIn(d, e); if (title) x.title = title; else delete x.title; if (pack) x.pack = pack; else delete x.pack; });
+        await commit(`Picker: update ${title || e.url}`, (d) => { ensurePack(d, pack); const x = discIn(d, e); if (title) x.title = title; else delete x.title; if (pack) x.pack = pack; else delete x.pack; if (!hasLink || showLink) delete x.hideAlbumLink; else x.hideAlbumLink = true; });
         setStatus('Saved. The site updates in about a minute.'); renderList(e.i);
       } catch (err) { $('#editErr').textContent = err.message; setStatus(''); }
     });
